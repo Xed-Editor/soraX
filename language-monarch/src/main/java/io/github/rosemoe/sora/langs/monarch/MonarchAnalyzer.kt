@@ -48,11 +48,10 @@ import io.github.rosemoe.sora.langs.monarch.languageconfiguration.model.Language
 import io.github.rosemoe.sora.langs.monarch.registry.ThemeChangeListener
 import io.github.rosemoe.sora.langs.monarch.registry.ThemeRegistry
 import io.github.rosemoe.sora.langs.monarch.registry.model.ThemeModel
-import io.github.rosemoe.sora.langs.monarch.utils.checkSurrogate
-import io.github.rosemoe.sora.langs.monarch.utils.convertUnicodeOffsetToUtf16
 import io.github.rosemoe.sora.text.Content
 import io.github.rosemoe.sora.text.ContentLine
 import io.github.rosemoe.sora.text.ContentReference
+import io.github.rosemoe.sora.text.UnicodeOffsetMapper
 import io.github.rosemoe.sora.util.MyCharacter
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme
 
@@ -213,7 +212,9 @@ class MonarchAnalyzer(
             if ((lineC is ContentLine)) lineC.toStringWithNewline() else lineC.toString()
 
         val tokens = ArrayList<Span>()
-        val surrogate = line.checkSurrogate()
+        // Built once per line instead of rescanning the line for every token boundary, which made
+        // tokenizing a line O(n * tokenCount) on lines containing surrogate pairs.
+        val offsets = UnicodeOffsetMapper.of(line)
         val lineTokens = tokenization.tokenizeEncoded(
             line, false, state?.tokenizeState ?: initialState.tokenizeState
         )
@@ -222,10 +223,7 @@ class MonarchAnalyzer(
         val identifiers = if (language.createIdentifiers) mutableListOf<String>() else null
 
         for (index in 0 until tokensLength) {
-            val startIndex =
-                line.convertUnicodeOffsetToUtf16(
-                    lineTokens.tokens[2 * index], surrogate
-                )
+            val startIndex = offsets.toUtf16(lineTokens.tokens[2 * index])
             if (index == 0 && startIndex != 0) {
                 tokens.add(SpanFactory.obtainNoExt(0, EditorColorScheme.TEXT_NORMAL.toLong()))
             }
@@ -240,10 +238,7 @@ class MonarchAnalyzer(
                 var end = if (index + 1 == tokensLength)
                     lineC.length
                 else
-                    line.convertUnicodeOffsetToUtf16(
-                        lineTokens.tokens[2 * (index + 1)],
-                        surrogate
-                    )
+                    offsets.toUtf16(lineTokens.tokens[2 * (index + 1)])
                 var start = startIndex
                 while (start < end && line[start] == ' ') {
                     start++

@@ -2526,6 +2526,32 @@ public class EditorRenderer {
     // BEGIN Measure-------------------------------------
 
     /**
+     * Digest of the properties of {@code spans} that can change the measured advances of a line.
+     *
+     * <p>Spans are replaced by every analysis pass and do not implement {@code equals}/{@code hashCode}, so hashing
+     * the list itself made the measure cache look stale after every style update. That forced a full re-measure of
+     * every visible line on the next frame - for a long line, millions of characters per keystroke, which is a major
+     * source of "Input dispatching timed out" ANRs while drawing.
+     *
+     * <p>Only the position and the measuring relevant style bits of a span matter here: colors, underline, renderers
+     * and extras do not change advances. Together with the paint attributes hashed by the caller, this fully
+     * determines the result of a measure pass.
+     */
+    protected int getMeasuringHash(@Nullable List<Span> spans) {
+        if (spans == null || spans.isEmpty()) {
+            return 0;
+        }
+        final var size = spans.size();
+        var hash = size;
+        for (var i = 0; i < size; i++) {
+            final var span = spans.get(i);
+            hash = 31 * hash + span.getColumn();
+            hash = 31 * hash + Long.hashCode(span.getStyleBits());
+        }
+        return hash;
+    }
+
+    /**
      * Build measure cache for the given lines, if the timestamp indicates that it is outdated.
      */
     protected void buildMeasureCacheForLines(int startLine, int endLine, long timestamp, boolean useCachedContent) {
@@ -2537,11 +2563,13 @@ public class EditorRenderer {
             if (cache.getUpdateTimestamp() < timestamp) {
                 var forced = false;
                 if (cache.getWidths() == null || cache.getWidths().getSize() < line.length()) {
-                    cache.setWidths(new TextAdvancesCache(Math.max(line.length() + 8, 90)));
+                    // Sized for the whole line including the slack required below, so that a single invalidation
+                    // never allocates (and zero fills) the cache twice.
+                    cache.setWidths(new TextAdvancesCache(Math.max(line.length() + 10, 90)));
                     forced = true;
                 }
                 var spans = editor.getSpansForLine(startLine);
-                var hash = Objects.hash(spans, line.length(), editor.getTabWidth(),
+                var hash = Objects.hash(getMeasuringHash(spans), line.length(), editor.getTabWidth(),
                         paintGeneral.getFlags(), paintGeneral.getTextSize(), paintGeneral.getTextScaleX(),
                         paintGeneral.getLetterSpacing(), paintGeneral.getFontFeatureSettings(), paintGeneral.getTypeface().hashCode());
                 if (context.getCache().getStyleHash(startLine) != hash || forced) {
